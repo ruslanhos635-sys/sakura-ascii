@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D ASCII Sakura</title>
+<style>
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 50% 75%, #2a0a04 0%, #050202 65%, #000 100%);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let W, H, cols, rows;
+const charW = 8;
+const charH = 12;
+const CHARS = " .:-=+*#%@";
+
+function resize() {
+  W = canvas.width = Math.min(window.innerWidth, 800);
+  H = canvas.height = Math.min(window.innerHeight, 800);
+  cols = Math.floor(W / charW);
+  rows = Math.floor(H / charH);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Генерация 3D-точек дерева и листвы
+const treePoints = [];
+const petals = [];
+
+function buildBranch(x, y, z, angleX, angleZ, len, radius, depth, maxDepth) {
+  const steps = Math.floor(len * 2.2);
+  for (let i = 0; i < steps; i++) {
+    const t = i / steps;
+    const cx = x + Math.sin(angleZ) * Math.cos(angleX) * len * t;
+    const cy = y + Math.cos(angleZ) * len * t;
+    const cz = z + Math.sin(angleZ) * Math.sin(angleX) * len * t;
+
+    const r = radius * (1 - t * 0.35);
+    const ringCount = Math.max(2, Math.floor(r * 2.5));
+    for (let k = 0; k < ringCount; k++) {
+      const a = (k / ringCount) * Math.PI * 2 + i * 0.5;
+      treePoints.push({
+        x: cx + Math.cos(a) * r,
+        y: cy,
+        z: cz + Math.sin(a) * r,
+        type: 'wood',
+        order: depth + t
+      });
+    }
+  }
+
+  const endX = x + Math.sin(angleZ) * Math.cos(angleX) * len;
+  const endY = y + Math.cos(angleZ) * len;
+  const endZ = z + Math.sin(angleZ) * Math.sin(angleX) * len;
+
+  if (depth >= maxDepth - 2) {
+    // Крона сакуры (розовые соцветия)
+    const leaves = depth === maxDepth ? 36 : 16;
+    for (let i = 0; i < leaves; i++) {
+      const u = Math.random() * Math.PI * 2;
+      const v = Math.acos(2 * Math.random() - 1);
+      const rad = (Math.random() ** 0.5) * (depth === maxDepth ? 6.5 : 4.5);
+      const lx = endX + rad * Math.sin(v) * Math.cos(u);
+      const ly = endY + rad * Math.cos(v) * 0.75;
+      const lz = endZ + rad * Math.sin(v) * Math.sin(u);
+
+      treePoints.push({
+        x: lx,
+        y: ly,
+        z: lz,
+        type: 'blossom',
+        order: maxDepth + 0.5 + Math.random() * 1.5,
+        shade: Math.random()
+      });
+    }
+  }
+
+  if (depth < maxDepth) {
+    const branches = depth === 0 ? 3 : 2;
+    for (let b = 0; b < branches; b++) {
+      const nextAngleX = angleX + (b - (branches - 1) / 2) * 1.1 + (Math.random() - 0.5) * 0.5;
+      const nextAngleZ = angleZ + (Math.random() * 0.45 + 0.25) * (b % 2 === 0 ? 1 : -1);
+      buildBranch(
+        endX, endY, endZ,
+        nextAngleX, nextAngleZ,
+        len * (0.72 + Math.random() * 0.12),
+        radius * 0.65,
+        depth + 1,
+        maxDepth
+      );
+    }
+  }
+}
+
+// Строим дерево из центра снизу
+buildBranch(0, -18, 0, 0.3, 0.08, 13, 2.2, 0, 4);
+
+// Лепестки для осыпания
+for (let i = 0; i < 160; i++) {
+  petals.push({
+    x: (Math.random() - 0.5) * 35,
+    y: Math.random() * 35 - 10,
+    z: (Math.random() - 0.5) * 35,
+    vy: 0.06 + Math.random() * 0.08,
+    vx: (Math.random() - 0.5) * 0.06,
+    phase: Math.random() * Math.PI * 2
+  });
+}
+
+let startTime = performance.now();
+
+function render(now) {
+  const elapsed = (now - startTime) * 0.001;
+  // Цикл анимации: 0..4с рост, 4..11с цветение и вращение, 11..15с осыпание и перезапуск
+  const cycle = elapsed % 15;
+  const growth = Math.min(6.5, cycle * 1.45);
+  const rotY = elapsed * 0.55;
+  const falling = cycle > 9.5;
+
+  const zBuf = new Float32Array(cols * rows).fill(-9999);
+  const cBuf = new Array(cols * rows).fill(null);
+  const colBuf = new Array(cols * rows).fill(null);
+
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+
+  // Отрисовка дерева и кроны
+  for (let i = 0; i < treePoints.length; i++) {
+    const p = treePoints[i];
+    if (p.order > growth) continue;
+
+    let py = p.y;
+    let px = p.x;
+    let pz = p.z;
+
+    // Эффект осыпания в конце цикла
+    if (falling && p.type === 'blossom') {
+      const fallT = (cycle - 9.5) * (0.6 + p.shade * 0.8);
+      py -= fallT * fallT * 1.4;
+      px += Math.sin(elapsed * 2 + p.shade * 10) * fallT * 0.6;
+      if (py < -20) continue;
+    }
+
+    // Вращение вокруг оси Y
+    const rx = px * cosR + pz * sinR;
+    const rz = -px * sinR + pz * cosR;
+    const zCam = rz + 46;
+
+    const scale = 28 / zCam;
+    const sx = Math.floor(cols / 2 + rx * scale * 1.6);
+    const sy = Math.floor(rows / 2 - (py - 2) * scale);
+
+    if (sx >= 0 && sx < cols && sy >= 0 && sy < rows) {
+      const idx = sy * cols + sx;
+      if (-zCam > zBuf[idx]) {
+        zBuf[idx] = -zCam;
+        const depthFade = Math.max(0.2, Math.min(1, (65 - zCam) / 35));
+        const charIdx = Math.floor(depthFade * (CHARS.length - 1));
+        cBuf[idx] = CHARS[charIdx];
+
+        if (p.type === 'wood') {
+          const r = Math.floor(210 * depthFade + 45);
+          const g = Math.floor(110 * depthFade + 20);
+          const b = Math.floor(45 * depthFade);
+          colBuf[idx] = `rgb(${r},${g},${b})`;
+        } else {
+          // Ярко-розовые и белые оттенки сакуры
+          const glow = Math.sin(elapsed * 3 + p.shade * 8) * 0.15 + 0.85;
+          const r = Math.min(255, Math.floor((245 + p.shade * 10) * depthFade * glow));
+          const g = Math.min(255, Math.floor((115 + p.shade * 110) * depthFade * glow));
+          const b = Math.min(255, Math.floor((175 + p.shade * 80) * depthFade * glow));
+          colBuf[idx] = `rgb(${r},${g},${b})`;
+        }
+      }
+    }
+  }
+
+  // Парящие лепестки вокруг дерева
+  if (cycle > 3.5) {
+    for (let i = 0; i < petals.length; i++) {
+      const pt = petals[i];
+      pt.y -= pt.vy;
+      pt.x += Math.sin(elapsed * 1.5 + pt.phase) * 0.05 + pt.vx;
+      if (pt.y < -20) {
+        pt.y = 18;
+        pt.x = (Math.random() - 0.5) * 32;
+      }
+
+      const rx = pt.x * cosR + pt.z * sinR;
+      const rz = -pt.x * sinR + pt.z * cosR;
+      const zCam = rz + 46;
+      const scale = 28 / zCam;
+      const sx = Math.floor(cols / 2 + rx * scale * 1.6);
+      const sy = Math.floor(rows / 2 - (pt.y - 2) * scale);
+
+      if (sx >= 0 && sx < cols && sy >= 0 && sy < rows) {
+        const idx = sy * cols + sx;
+        if (-zCam > zBuf[idx]) {
+          zBuf[idx] = -zCam;
+          cBuf[idx] = i % 2 === 0 ? "*" : ".";
+          colBuf[idx] = "rgb(255, 160, 200)";
+        }
+      }
+    }
+  }
+
+  // Очистка и отрисовка символов на Canvas
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = `bold ${charH}px monospace`;
+  ctx.textBaseline = "top";
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const idx = y * cols + x;
+      if (cBuf[idx]) {
+        ctx.fillStyle = colBuf[idx];
+        ctx.fillText(cBuf[idx], x * charW, y * charH);
+      }
+    }
+  }
+
+  requestAnimationFrame(render);
+}
+
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
